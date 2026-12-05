@@ -1,0 +1,11 @@
+.agent/
+.githooks/
+*.out
+*.prof
+*.test
+coverage.txt
+dist/
+bin/
+unbake
+unbake.exe
+.DS_Store
