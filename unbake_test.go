@@ -44,6 +44,16 @@ func TestFixCoreExamples(t *testing.T) {
 		{"clean_marque_ellipsis", "IL Y MARQUÉ…", "IL Y MARQUÉ…"},
 		{"clean_math_currency", "5×£35", "5×£35"},
 		{"clean_portuguese", "São Paulo não tem informações", "São Paulo não tem informações"},
+		{"clean_german_low9_quotes", "„Überprüfung“ und ‚Äpfel‘", "„Überprüfung“ und ‚Äpfel‘"},
+		{"clean_romanian_allcaps", "DECLARAȚIA UNIVERSALĂ A DREPTURILOR OMULUI", "DECLARAȚIA UNIVERSALĂ A DREPTURILOR OMULUI"},
+		{"clean_turkish_birlesmis", "Birleşmiş Milletler Genel Kurulu,", "Birleşmiş Milletler Genel Kurulu,"},
+		{"romanian_multilayer_2x", "DECLARAÃˆÅ¡IA UNIVERSALÃ„â€š A DREPTURILOR OMULUI", "DECLARAȚIA UNIVERSALĂ A DREPTURILOR OMULUI"},
+		{"romanian_multilayer_3x", "DECLARAÃƒË†Ã…Â¡IA UNIVERSALÃƒâ€žÃ¢â‚¬Å¡ A DREPTURILOR OMULUI", "DECLARAȚIA UNIVERSALĂ A DREPTURILOR OMULUI"},
+		{"turkish_multilayer_2x", "BirleÃ…Å¸miÃ…Å¸ Milletler Genel Kurulu,", "Birleşmiş Milletler Genel Kurulu,"},
+		{"turkish_multilayer_3x", "BirleÃƒâ€¦Ã…Â¸miÃƒâ€¦Ã…Â¸ Milletler Genel Kurulu,", "Birleşmiş Milletler Genel Kurulu,"},
+		{"mixed_latin1_arabic", "東京 — Ù\u0085Ø±Ø\u00adØ¨Ø§ Ø¨Ø§Ù\u0084Ø¹Ø§Ù\u0084Ù\u0085 #0", "東京 — مرحبا بالعالم #0"},
+		{"mixed_latin1_hebrew", "東京 — ×©×\u009c×\u0095×\u009d ×¢×\u0095×\u009c×\u009d #0", "東京 — שלום עולם #0"},
+		{"mixed_latin1_turkish", "東京 — Ä°stanbul gÃ¼neÅ\u009f #0", "東京 — İstanbul güneş #0"},
 	}
 
 	for _, tc := range cases {

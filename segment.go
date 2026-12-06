@@ -28,6 +28,7 @@ func repairSegments(
 ) (next string, step Step, candidates []string, partial bool, ambiguous bool, changed bool, err error) {
 	segCodecs := []*encodings.Codec{
 		encodings.SloppyWindows1252,
+		encodings.Latin1,
 		encodings.SloppyWindows1251,
 		encodings.SloppyWindows1250,
 		encodings.SloppyWindows1253,

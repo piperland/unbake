@@ -416,6 +416,12 @@ func matchPair(r1 rune, c1 RuneClass, r2 rune, c2 RuneClass) bool {
 		return true
 	}
 
+	// Accented letter immediately followed by low-9 opening quotation mark (Win1252 0x82/0x84,
+	// e.g. Ä‚ -> Ă, Ä„ -> Ą, Å‚ -> ł). Opening low-9 quotes do not directly follow letters.
+	if (c1 == ClassUpperAccented || c1 == ClassLowerAccented) && (r2 == '‚' || r2 == '„') {
+		return true
+	}
+
 	// × followed by ² or ³
 	if r1 == '×' && (r2 == '²' || r2 == '³') {
 		return true
@@ -521,6 +527,12 @@ func matchTriple(r1 rune, c1 RuneClass, r2 rune, c2 RuneClass, r3 rune, c3 RuneC
 	// (Preserves all-caps like "MARQUÉ…" where c1 is ClassASCIIUpper.)
 	if c1 == ClassASCIILower && c2 == ClassUpperAccented &&
 		(c3 == ClassStartPunct || c3 == ClassEndPunct || c3 == ClassCurrency || r3 == '…') {
+		return true
+	}
+
+	// [a-z] [ÄÅ] [ŠŒŽŸ] (Win1252 0xC4/0xC5 + 0x8A/0x8C/0x8E/0x9F inside lowercase words, e.g. eÅŸit -> eşit)
+	if c1 == ClassASCIILower && (r2 == 'Ä' || r2 == 'Å') &&
+		(r3 == 'Š' || r3 == 'Œ' || r3 == 'Ž' || r3 == 'Ÿ') {
 		return true
 	}
 
