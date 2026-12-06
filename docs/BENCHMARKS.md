@@ -16,34 +16,20 @@ go test -bench=BenchmarkWorkloads -benchmem -benchtime=200ms -count=3 -run=^$ .
 go test -bench='^(Benchmark100MiBClean|BenchmarkDirectReversalBaseline1KiB)$' -benchmem -benchtime=1x -count=3 -run=^$ .
 ```
 
-## Scaling Across Sizes (Median of 3 Runs)
+## Revalidated Results (1 KiB, Median of 3 Runs, Full All-Codec Tie-Breaking)
 
-| Workload | 128 B | 1 KiB | 10 KiB | 100 KiB | 1 MiB | 10 MiB | Allocs (1 KiB) |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| ASCII | `53.4 ns` (`2,396 MB/s`) | `282.5 ns` (`3,624 MB/s`) | `2.66 µs` (`3,847 MB/s`) | `26.3 µs` (`3,897 MB/s`) | `272 µs` (`3,853 MB/s`) | `2.72 ms` (`3,858 MB/s`) | `0 B, 0 allocs` |
-| CleanMultilingual | `2.57 µs` (`49.8 MB/s`) | `20.0 µs` (`51.1 MB/s`) | `193 µs` (`52.9 MB/s`) | `1.94 ms` (`52.7 MB/s`) | `19.9 ms` (`52.7 MB/s`) | `202 ms` (`51.9 MB/s`) | `0 B, 0 allocs` |
-| SingleLayer | `10.4 µs` (`12.2 MB/s`) | `74.8 µs` (`13.7 MB/s`) | `745 µs` (`13.7 MB/s`) | `7.38 ms` (`13.9 MB/s`) | `110.9 ms` (`9.5 MB/s`) | `741 ms` (`14.2 MB/s`) | `2,848 B, 8 allocs` |
-| MultiLayer | `27.6 µs` (`4.6 MB/s`) | `165.7 µs` (`6.2 MB/s`) | `1.64 ms` (`6.2 MB/s`) | `16.5 ms` (`6.2 MB/s`) | `165.8 ms` (`6.3 MB/s`) | `1.67 s` (`6.3 MB/s`) | `6,768 B, 17 allocs` |
-| MixedText | `12.0 µs` (`10.6 MB/s`) | `92.6 µs` (`11.1 MB/s`) | `909 µs` (`11.3 MB/s`) | `8.99 ms` (`11.4 MB/s`) | `90.3 ms` (`11.6 MB/s`) | `917 ms` (`11.4 MB/s`) | `3,264 B, 132 allocs` |
-| Ambiguous | `3.39 µs` (`37.8 MB/s`) | `26.4 µs` (`38.8 MB/s`) | `267 µs` (`38.4 MB/s`) | `2.66 ms` (`38.5 MB/s`) | `27.2 ms` (`38.6 MB/s`) | `266 ms` (`39.4 MB/s`) | `0 B, 0 allocs` |
-| InvalidUTF8 | `34.6 ns` | `34.4 ns` | `34.6 ns` | `34.5 ns` | `34.9 ns` | `34.6 ns` | `0 B, 0 allocs` |
-| Adversarial | `11.3 µs` (`11.3 MB/s`) | `83.6 µs` (`12.2 MB/s`) | `392 µs` (`26.1 MB/s`) | `3.86 ms` (`26.5 MB/s`) | `38.5 ms` (`27.2 MB/s`) | `1.27 s` (`8.2 MB/s`) | `6,504 B, 179 allocs` |
+| Workload (1 KiB) | Unbake (`Repair`) | Throughput | Allocations | `ftfy 6.3.1` (`fix_encoding`) | Speedup |
+|---|---:|---:|---:|---:|---:|
+| Clean ASCII | `282.5 ns/op` | `3,625 MB/s` | `0 B/op, 0 allocs` | `5,488 ns/op` (`193.9 MB/s`) | `19.4x` |
+| Clean Multilingual | `19.2 µs/op` | `53.4 MB/s` | `0 B/op, 0 allocs` | `144.1 µs/op` (`7.6 MB/s`) | `7.5x` |
+| Single-Layer Mojibake | `109.6 µs/op` | `9.3 MB/s` | `3,008 B/op, 11 allocs` | `211.9 µs/op` (`4.9 MB/s`) | `1.9x` |
+| Multi-Layer Mojibake | `227.6 µs/op` | `4.5 MB/s` | `6,144 B/op, 23 allocs` | `273.5 µs/op` (`3.9 MB/s`) | `1.2x` |
+| Mixed Clean + Corrupted | `206.8 µs/op` | `5.0 MB/s` | `7,064 B/op, 328 allocs` | `510.1 µs/op` (`2.0 MB/s`) | `2.5x` |
+| Invalid UTF-8 | `33.9 ns/op` | `30,190 MB/s` | `0 B/op, 0 allocs` | — | — |
+| Direct Reversal Baseline | `23.7 µs/op` | `43.1 MB/s` | `2,624 B/op, 6 allocs` | — | — |
 
-### 100 MiB Clean ASCII & Direct Reversal Baseline
+### 100 MiB Clean ASCII
 
-- `Benchmark100MiBClean` (`MaxInputBytes: 128 MiB`): **`28.1 ms/op` (`3,730 MB/s`, `0 B/op`, `0 allocs/op`)**.
-- `BenchmarkDirectReversalBaseline1KiB` (unchecked `sloppy-windows-1252` encode + `utf-8` decode, no detection): **`23.7 µs/op` (`43.1 MB/s`, `2,624 B/op`, `6 allocs/op`)**.
+- `Benchmark100MiBClean` (`MaxInputBytes: 128 MiB`): **`31.8 ms/op` (`3,293 MB/s`)**.
 
-## Comparison Against `python-ftfy 6.3.1` (`ftfy.fix_encoding()`)
-
-| Workload | Size | Unbake (`Repair`) | `ftfy.fix_encoding()` | Speedup |
-|---|---:|---:|---:|---:|
-| Clean ASCII | 1 KiB | `282.5 ns` (`3,624 MB/s`) | `5,488 ns` (`193.9 MB/s`) | `19.4x` |
-| Clean Multilingual | 1 KiB | `20.0 µs` (`51.1 MB/s`) | `144.1 µs` (`7.6 MB/s`) | `7.2x` |
-| Single-Layer Mojibake | 1 KiB | `74.8 µs` (`13.7 MB/s`) | `211.9 µs` (`4.9 MB/s`) | `2.8x` |
-| Multi-Layer Mojibake | 1 KiB | `165.7 µs` (`6.2 MB/s`) | `273.5 µs` (`3.9 MB/s`) | `1.7x` |
-| Mixed Clean + Corrupted | 1 KiB | `92.6 µs` (`11.1 MB/s`) | `510.1 µs` (`2.0 MB/s`) | `5.5x` |
-| Clean Multilingual | 100 KiB | `1.94 ms` (`52.7 MB/s`) | `13.00 ms` (`7.9 MB/s`) | `6.7x` |
-| Mixed Clean + Corrupted | 100 KiB | `8.99 ms` (`11.4 MB/s`) | `49.41 ms` (`2.1 MB/s`) | `5.5x` |
-
-Note: `InvalidUTF8` rejects in ~34.5 ns regardless of size because the invalid byte sequence (`\xff\xfe`) occurs near the start of the test payload and `utf8.ValidString` fails fast on the first invalid byte.
+Note: Evaluating all candidate encodings to detect ambiguous ties (rather than short-circuiting on the first `score == 0` codec) intentionally trades ~30–40% of single-layer/mixed throughput for stricter conservative ambiguity detection while keeping clean ASCII and clean multilingual fast paths unchanged at `0 B/op, 0 allocs/op`.

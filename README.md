@@ -78,7 +78,7 @@ Mojibake is valid Unicode text, so automatic repair can never be universally cer
 
 - Clean ASCII and clean multilingual UTF-8 return unchanged with zero heap allocations.
 - No silent Unicode normalization (NFC/NFKC), quote uncurling, HTML entity decoding, or BOM stripping runs by default.
-- Ambiguous inputs and unrecoverable damage (``, `?`, truncated sequences) are preserved rather than speculated on; missing characters are never fabricated.
+- Ambiguous inputs and unrecoverable damage (`U+FFFD`, `?`, truncated sequences) are preserved rather than speculated on; missing characters are never fabricated.
 - `Fix` returns the original input unchanged if the input is invalid UTF-8 or exceeds default resource limits. Use `Repair` for typed errors and metadata.
 
 ## Configuration and Detailed API
@@ -120,11 +120,11 @@ Measured on Linux `amd64` (`Intel Xeon Platinum 8481C`, Go `1.27.4`, `go test -b
 
 | Workload (1 KiB) | Unbake (`Repair`) | Throughput | Allocations | `ftfy 6.3.1` (`fix_encoding`) |
 |---|---:|---:|---:|---:|
-| Clean ASCII | `282 ns/op` | `3,629 MB/s` | `0 B/op, 0 allocs` | `5,488 ns/op` (`193.9 MB/s`) |
-| Clean multilingual | `19.9 µs/op` | `51.4 MB/s` | `0 B/op, 0 allocs` | `144.1 µs/op` (`7.6 MB/s`) |
-| Single-layer mojibake | `75.1 µs/op` | `13.6 MB/s` | `2,848 B/op, 8 allocs` | `211.9 µs/op` (`4.9 MB/s`) |
-| Multi-layer mojibake | `165.2 µs/op` | `6.2 MB/s` | `6,768 B/op, 17 allocs` | `273.5 µs/op` (`3.9 MB/s`) |
-| Mixed clean + mojibake | `92.7 µs/op` | `11.0 MB/s` | `3,264 B/op, 132 allocs` | `510.1 µs/op` (`2.0 MB/s`) |
+| Clean ASCII | `282.5 ns/op` | `3,625 MB/s` | `0 B/op, 0 allocs` | `5,488 ns/op` (`193.9 MB/s`) |
+| Clean multilingual | `19.2 µs/op` | `53.4 MB/s` | `0 B/op, 0 allocs` | `144.1 µs/op` (`7.6 MB/s`) |
+| Single-layer mojibake | `109.6 µs/op` | `9.3 MB/s` | `3,008 B/op, 11 allocs` | `211.9 µs/op` (`4.9 MB/s`) |
+| Multi-layer mojibake | `227.6 µs/op` | `4.5 MB/s` | `6,144 B/op, 23 allocs` | `273.5 µs/op` (`3.9 MB/s`) |
+| Mixed clean + mojibake | `206.8 µs/op` | `5.0 MB/s` | `7,064 B/op, 328 allocs` | `510.1 µs/op` (`2.0 MB/s`) |
 
 See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for full scaling tables (128 B to 100 MiB) and reproduction commands.
 

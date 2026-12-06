@@ -29,13 +29,16 @@ Target UTF-8 decoding layers:
 
 - Maximum 4 repair passes.
 - Requires heuristic mojibake signals before attempting reversal.
-- Preserves ambiguous conflicting candidates and lossy sequences containing `U+FFFD`.
+- Evaluates all candidate encodings and ranks by `(badnessScore, structuralPenalty)` (where `structuralPenalty` penalizes accidental combining marks such as MacRoman `0xCC -> U+0300..U+033F`, private-use code points, unexpected controls, and `U+FFFD`). If two encodings still tie with distinct outputs, `PolicyConservative` abstains and reports `Ambiguous: true`.
+- Disables speculative ASCII-space-to-NBSP (`0x20 -> 0xA0`) reconstruction by default (`RestoreNBSP: false`) so intentional characters followed by ordinary spaces (e.g. `Ã is a Portuguese letter`) are never mutated.
+- Preserves lossy sequences containing `U+FFFD` without collapsing.
 - Never performs silent normalization, quote uncurling, entity decoding, or BOM removal.
 
 ### `PolicyPermissive`
 
 - Maximum 8 repair passes.
-- Enables `AllowLossyCollapse`, collapsing broken multi-byte mojibake sequences containing `U+FFFD` into a single `U+FFFD` while setting `Result.PartialRecovery = true` so intact surrounding mojibake can be repaired.
+- Enables `AllowLossyCollapse` and `RestoreNBSP` by default.
+- Resolves equal-quality distinct candidate ties using canonical `CandidateOrder` priority while still setting `Result.Ambiguous = true`.
 - Still never fabricates missing characters or emits invalid UTF-8.
 
 ## Resource Limits and Invariants

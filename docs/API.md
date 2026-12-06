@@ -49,7 +49,7 @@ Non-mutating inspection using custom options and limits.
 | `CollectDiagnostics` | `bool` | `false` | Record repair decisions in `Result.Diagnostics`. |
 | `IncludeSnippets` | `bool` | `false` | Allow short text excerpts in diagnostics (off by default for privacy). |
 | `AllowLossyCollapse` | `*bool` | `false` (conservative), `true` (permissive) | Collapse lossy mojibake bytes containing `U+FFFD` to a single `U+FFFD`. Never fabricates missing characters. |
-| `DisableNBSPRestore` | `bool` | `false` | Disable restoring ASCII space (`0x20`) to NBSP (`0xA0`) inside broken mojibake sequences. |
+| `RestoreNBSP` | `*bool` | `false` (conservative), `true` (permissive) | Permit restoring ASCII space (`0x20`) to NBSP (`0xA0`) inside broken mojibake sequences. Disabled by default in conservative mode because it is not strictly reversible from the input alone. |
 | `RemoveBOM` | `bool` | `false` | Strip leading `U+FEFF` after repair. |
 | `NormalizeLineEndings` | `bool` | `false` | Convert `\r\n`, `\r`, `U+2028`, `U+2029` to `\n`. |
 | `RemoveControlChars` | `bool` | `false` | Strip non-whitespace ASCII/format control characters. |

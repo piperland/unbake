@@ -13,9 +13,9 @@ Evaluated across 30 representative cases comparing `unbake.Fix()` against `ftfy.
 
 | Outcome Classification | Count | Examples |
 |---|---:|---|
-| Equivalent behavior | 28 / 30 | `cafÃ©` → `café`, `cafÃƒÂ©` → `café`, `東京 — Welcome to the cafÃ©` → `東京 — Welcome to the café`, `IL Y MARQUÉ…` unchanged, `5×£35` unchanged, `voilÃ  le travail` → `voilà le travail`, `‚Äúhello‚Äù` → `“hello”`, `РџСЂРёРІРµС‚` → `Привет` |
+| Equivalent behavior | 27 / 30 | `cafÃ©` → `café`, `cafÃƒÂ©` → `café`, `東京 — Welcome to the cafÃ©` → `東京 — Welcome to the café`, `IL Y MARQUÉ…` unchanged, `5×£35` unchanged, `‚Äúhello‚Äù` → `“hello”`, `РџСЂРёРІРµС‚` → `Привет` |
 | Unbake recovers ground truth where `ftfy 6.3.1` abstains | 1 / 30 | `РњРѕСЃРєРІР°` → Unbake: `Москва`, `ftfy 6.3.1`: `РњРѕСЃРєРІР°` |
-| Intentional conservative difference | 1 / 30 | `â€œhelloâ€\uFFFD` → Unbake conservative preserves lossy suffix (`“helloâ€\uFFFD`) and sets `PartialRecovery: true`; Unbake permissive matches `ftfy 6.3.1` (`“hello\uFFFD`) |
+| Intentional conservative difference | 2 / 30 | `â€œhelloâ€\uFFFD` (lossy collapse opt-in/permissive) and `voilÃ  le travail` (speculative `0x20 -> 0xA0` NBSP restoration opt-in/permissive); both match `ftfy 6.3.1` under `PermissiveOptions()` |
 | Genuine Unbake defect | 0 / 30 | — |
 
 Unbake does not claim full parity with all `ftfy` heuristics or `ftfy.fix_text()` defaults; differences are intentional where conservative data preservation takes precedence.
