@@ -332,8 +332,8 @@ func TestDetectRepairConsistencyAndAmbiguity(t *testing.T) {
 		"Ã is a Portuguese letter",
 		"A, Â and Ã are vowels",
 		"voilÃ  le travail",
-		"hello  world",
-		"â€œhelloâ€",
+		"hello \uFFFD world",
+		"â€œhelloâ€\uFFFD",
 	}
 	for _, s := range samples {
 		for _, opts := range []unbake.Options{unbake.DefaultOptions(), unbake.PermissiveOptions()} {

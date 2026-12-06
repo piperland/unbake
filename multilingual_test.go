@@ -162,13 +162,12 @@ func TestHeldOutQualificationCorpus(t *testing.T) {
 		encodings.CP437,
 	}
 
-	singleTotal, singleExact := 0, 0
-	multiTotal, multiExact := 0, 0
-	mixedTotal, mixedExact := 0, 0
+	opts := unbake.DefaultOptions()
+	var singleM, multiM, mixedM evalMetrics
 
 	// Single-layer: 25 bases * 8 codecs * 30 contextual wrappers = 6,000 samples.
 	for _, codec := range singleCodecs {
-		cTotal, cExact := 0, 0
+		var cm evalMetrics
 		for _, base := range corruptibleBases {
 			for w := 0; w < 30; w++ {
 				orig := fmt.Sprintf("Doc %d: %s (item %d)", w, base, w+1)
@@ -176,15 +175,16 @@ func TestHeldOutQualificationCorpus(t *testing.T) {
 				if !ok || corrupted == orig {
 					continue
 				}
-				singleTotal++
-				cTotal++
-				if unbake.Fix(corrupted) == orig {
-					singleExact++
-					cExact++
-				}
+				res, err := unbake.Repair(corrupted, opts)
+				classifyCorruptedOutcome(&cm, orig, corrupted, res, err, "")
 			}
 		}
-		t.Logf("  single-layer [%s]: %d/%d (%.2f%%)", codec.Name, cExact, cTotal, float64(cExact)/float64(max(1, cTotal))*100)
+		cm.logSummary(t, "Generated-Single/"+codec.Name)
+		singleM.CorruptedExact += cm.CorruptedExact
+		singleM.CorruptedUnchanged += cm.CorruptedUnchanged
+		singleM.CorruptedPartial += cm.CorruptedPartial
+		singleM.CorruptedWrong += cm.CorruptedWrong
+		singleM.Errors += cm.Errors
 	}
 
 	// Multi-layer (2x and 3x Latin-1 / SloppyWindows1252): 25 bases * 2 codecs * 2 depths * 25 wrappers = 2,500 samples.
@@ -205,10 +205,8 @@ func TestHeldOutQualificationCorpus(t *testing.T) {
 					if !ok || corrupted == orig {
 						continue
 					}
-					multiTotal++
-					if unbake.Fix(corrupted) == orig {
-						multiExact++
-					}
+					res, err := unbake.Repair(corrupted, opts)
+					classifyCorruptedOutcome(&multiM, orig, corrupted, res, err, "")
 				}
 			}
 		}
@@ -228,23 +226,20 @@ func TestHeldOutQualificationCorpus(t *testing.T) {
 					continue
 				}
 				mixedInput := fmt.Sprintf("%s%s #%d", surround, corruptedPart, w)
-				mixedTotal++
-				if unbake.Fix(mixedInput) == orig {
-					mixedExact++
-				}
+				res, err := unbake.Repair(mixedInput, opts)
+				classifyCorruptedOutcome(&mixedM, orig, mixedInput, res, err, surround)
 			}
 		}
 	}
 
-	totalCorrupted := singleTotal + multiTotal + mixedTotal
-	singleRate := float64(singleExact) / float64(singleTotal) * 100
-	multiRate := float64(multiExact) / float64(multiTotal) * 100
-	mixedRate := float64(mixedExact) / float64(mixedTotal) * 100
+	singleM.logSummary(t, "Generated-Single-ALL")
+	multiM.logSummary(t, "Generated-MultiLayer")
+	mixedM.logSummary(t, "Generated-MixedText")
 
-	t.Logf("Corrupted corpus total: %d samples", totalCorrupted)
-	t.Logf("  Single-layer exact recovery: %d/%d (%.2f%%)", singleExact, singleTotal, singleRate)
-	t.Logf("  Multi-layer exact recovery:  %d/%d (%.2f%%)", multiExact, multiTotal, multiRate)
-	t.Logf("  Mixed-text exact recovery:   %d/%d (%.2f%%)", mixedExact, mixedTotal, mixedRate)
+	totalCorrupted := singleM.corruptedTotal() + multiM.corruptedTotal() + mixedM.corruptedTotal()
+	singleRate := float64(singleM.CorruptedExact) / float64(singleM.corruptedTotal()) * 100
+	multiRate := float64(multiM.CorruptedExact) / float64(multiM.corruptedTotal()) * 100
+	mixedRate := float64(mixedM.CorruptedExact) / float64(mixedM.corruptedTotal()) * 100
 
 	if totalCorrupted < 10000 {
 		t.Fatalf("expected >= 10000 corrupted samples, got %d", totalCorrupted)
