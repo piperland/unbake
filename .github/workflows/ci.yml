@@ -1,0 +1,106 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }}, Go ${{ matrix.go }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        go: ["1.26.x", "1.27.x"]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: ${{ matrix.go }}
+
+      - name: Verify formatting and module integrity
+        shell: bash
+        run: |
+          test -z "$(gofmt -l .)"
+          go mod verify
+          go vet ./...
+
+      - name: Run unit, integration, golden, multilingual, property, and example tests
+        shell: bash
+        run: go test -shuffle=on -cover ./...
+
+      - name: Run race detector
+        if: matrix.os != 'windows-latest'
+        shell: bash
+        run: go test -race -shuffle=on ./...
+
+      - name: Verify pure-Go build (CGO_ENABLED=0)
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+        run: go build ./...
+
+  lint-fuzz-xbuild:
+    name: Static Analysis, Fuzz Smoke, Cross-Compile & Clean Consumer
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.27.x"
+
+      - name: Run staticcheck
+        run: |
+          go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
+          staticcheck ./...
+
+      - name: Run bounded fuzz smoke tests
+        run: |
+          go test -fuzz=^FuzzFix$ -fuzztime=5s -run=^$ .
+          go test -fuzz=^FuzzRepair$ -fuzztime=5s -run=^$ .
+          go test -fuzz=^FuzzDetect$ -fuzztime=5s -run=^$ .
+
+      - name: Cross-compile CLI across target platforms
+        run: |
+          for target in linux/amd64 linux/arm64 windows/amd64 windows/arm64 darwin/amd64 darwin/arm64 js/wasm; do
+            GOOS="${target%/*}" GOARCH="${target#*/}" CGO_ENABLED=0 go build -o /dev/null ./cmd/unbake
+          done
+
+      - name: Clean consumer integration test
+        run: |
+          REPO_DIR="$(pwd)"
+          TMP_DIR="$(mktemp -d)"
+          cat > "$TMP_DIR/go.mod" <<EOF
+          module example.com/unbake-consumer
+
+          go 1.26.0
+
+          require github.com/piperland/unbake v0.0.0
+
+          replace github.com/piperland/unbake => $REPO_DIR
+          EOF
+          cat > "$TMP_DIR/main.go" <<'EOF'
+          package main
+
+          import (
+            "fmt"
+            "os"
+            "github.com/piperland/unbake"
+          )
+
+          func main() {
+            if got := unbake.Fix("cafÃ©"); got != "café" {
+              fmt.Fprintf(os.Stderr, "unexpected Fix: %q\n", got)
+              os.Exit(1)
+            }
+          }
+          EOF
+          (cd "$TMP_DIR" && go mod tidy && CGO_ENABLED=0 go run .)
