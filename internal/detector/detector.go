@@ -266,10 +266,18 @@ func isWin1253Middle(r rune, c RuneClass) bool {
 	return r == '°'
 }
 
-// Score counts heuristic mojibake signals in valid UTF-8 text s.
+// Score counts heuristic mojibake signals in valid UTF-8 text s under
+// conservative defaults (excluding speculative space-for-NBSP patterns).
 // A return value of 0 indicates no mojibake patterns were detected.
 // Score performs zero heap allocations and runs in O(len(s)) time.
 func Score(s string) int {
+	return ScoreWithOptions(s, false)
+}
+
+// ScoreWithOptions counts heuristic mojibake signals in valid UTF-8 text s.
+// When includeSpaceNBSP is true, patterns where an ordinary ASCII space (0x20)
+// may have replaced NBSP (0xA0) after Ã or Â are also counted.
+func ScoreWithOptions(s string, includeSpaceNBSP bool) int {
 	if len(s) == 0 || IsASCII(s) {
 		return 0
 	}
@@ -307,20 +315,20 @@ func Score(s string) int {
 
 		// 3-rune rules (p2, p1, r)
 		if have >= 2 {
-			if matchTriple(p2, c2, p1, c1, r, c) {
+			if matchTriple(p2, c2, p1, c1, r, c, includeSpaceNBSP) {
 				signals++
 			}
 		}
 
 		// 4-rune rules (p3, p2, p1, r)
 		if have >= 3 {
-			if matchQuad(p3, c3, p2, c2, p1, c1, r, c) {
+			if matchQuad(p3, c3, p2, c2, p1, c1, r, c, includeSpaceNBSP) {
 				signals++
 			}
 		}
 
-		// Start-of-string rule: ^[ÃÂ][ ]
-		if have == 1 && (p1 == 'Ã' || p1 == 'Â') && r == ' ' {
+		// Start-of-string rule: ^[ÃÂ][ ] (only when speculative space-for-NBSP is enabled)
+		if includeSpaceNBSP && have == 1 && (p1 == 'Ã' || p1 == 'Â') && r == ' ' {
 			signals++
 		}
 
@@ -480,7 +488,7 @@ func matchPair(r1 rune, c1 RuneClass, r2 rune, c2 RuneClass) bool {
 	return false
 }
 
-func matchTriple(r1 rune, c1 RuneClass, r2 rune, c2 RuneClass, r3 rune, c3 RuneClass) bool {
+func matchTriple(r1 rune, c1 RuneClass, r2 rune, c2 RuneClass, r3 rune, c3 RuneClass, includeSpaceNBSP bool) bool {
 	// [a-zA-Z] {lower_common, upper_common} {bad}
 	if (c1 == ClassASCIIUpper || c1 == ClassASCIILower) &&
 		(c2 == ClassLowerCommon || c2 == ClassUpperCommon) &&
@@ -509,8 +517,10 @@ func matchTriple(r1 rune, c1 RuneClass, r2 rune, c2 RuneClass, r3 rune, c3 RuneC
 		}
 	}
 
-	// [a-z] {upper_accented} {start_punctuation, currency}
-	if c1 == ClassASCIILower && c2 == ClassUpperAccented && (c3 == ClassStartPunct || c3 == ClassCurrency) {
+	// [a-z] {upper_accented} {start_punctuation, end_punctuation, currency, ellipsis}
+	// (Preserves all-caps like "MARQUÉ…" where c1 is ClassASCIIUpper.)
+	if c1 == ClassASCIILower && c2 == ClassUpperAccented &&
+		(c3 == ClassStartPunct || c3 == ClassEndPunct || c3 == ClassCurrency || r3 == '…') {
 		return true
 	}
 
@@ -568,13 +578,13 @@ func matchTriple(r1 rune, c1 RuneClass, r2 rune, c2 RuneClass, r3 rune, c3 RuneC
 		return true
 	}
 
-	// [a-z][ÃÂ][ ]
-	if c1 == ClassASCIILower && (r2 == 'Ã' || r2 == 'Â') && r3 == ' ' {
+	// [a-z][ÃÂ][ ] (only when speculative space-for-NBSP is enabled)
+	if includeSpaceNBSP && c1 == ClassASCIILower && (r2 == 'Ã' || r2 == 'Â') && r3 == ' ' {
 		return true
 	}
 
-	// [a-z.,?!end_punct] Â [ start_punct end_punct]
-	if r2 == 'Â' && (r3 == ' ' || c3 == ClassStartPunct || c3 == ClassEndPunct) {
+	// [a-z.,?!end_punct] Â [start_punct end_punct] (and space when includeSpaceNBSP is enabled)
+	if r2 == 'Â' && (c3 == ClassStartPunct || c3 == ClassEndPunct || (includeSpaceNBSP && r3 == ' ')) {
 		if c1 == ClassASCIILower || c1 == ClassEndPunct || r1 == '.' || r1 == ',' || r1 == '?' || r1 == '!' {
 			return true
 		}
@@ -583,15 +593,15 @@ func matchTriple(r1 rune, c1 RuneClass, r2 rune, c2 RuneClass, r3 rune, c3 RuneC
 	return false
 }
 
-func matchQuad(r1 rune, c1 RuneClass, r2 rune, c2 RuneClass, r3 rune, c3 RuneClass, r4 rune, c4 RuneClass) bool {
+func matchQuad(r1 rune, c1 RuneClass, r2 rune, c2 RuneClass, r3 rune, c3 RuneClass, r4 rune, c4 RuneClass, includeSpaceNBSP bool) bool {
 	// Arabic Windows-1252 mojibake: [ØÙ][cont][ØÙ][cont]
 	if (r1 == 'Ø' || r1 == 'Ù') && (r3 == 'Ø' || r3 == 'Ù') &&
 		isArabicMojibakeCont(r2, c2) && isArabicMojibakeCont(r4, c4) {
 		return true
 	}
 
-	// [a-z]\s[ÃÂ][ ]
-	if c1 == ClassASCIILower && c2 == ClassSpace && (r3 == 'Ã' || r3 == 'Â') && r4 == ' ' {
+	// [a-z]\s[ÃÂ][ ] (only when speculative space-for-NBSP is enabled)
+	if includeSpaceNBSP && c1 == ClassASCIILower && c2 == ClassSpace && (r3 == 'Ã' || r3 == 'Â') && r4 == ' ' {
 		return true
 	}
 

@@ -2,6 +2,7 @@ package unbake_test
 
 import (
 	"errors"
+	"math"
 	"strings"
 	"sync"
 	"testing"
@@ -30,7 +31,8 @@ func TestFixCoreExamples(t *testing.T) {
 		{"mixed_multilayer", "東京 — cafÃƒÂ©", "東京 — café"},
 		{"en_dash_and_em_dash", "2020â€“2026 â€” Piper", "2020–2026 — Piper"},
 		{"emoji_win1252", "Launch ðŸš€ ready", "Launch 🚀 ready"},
-		{"nbsp_restored_french", "voilÃ  le travail", "voilà le travail"},
+		{"nbsp_preserved_conservative", "voilÃ  le travail", "voilÃ  le travail"},
+		{"intentional_atilde_space", "Ã is a Portuguese letter", "Ã is a Portuguese letter"},
 		{"macroman_cafe", "caf√©", "café"},
 		{"macroman_quotes", "‚Äúhello‚Äù", "“hello”"},
 		{"win1251_cyrillic", "РџСЂРёРІРµС‚", "Привет"},
@@ -253,4 +255,97 @@ func TestConcurrentSafety(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+func TestResourceLimitFastPathAndOverflowRegressions(t *testing.T) {
+	// Regression: clean ASCII fast path must enforce MaxOutputBytes.
+	opts := unbake.DefaultOptions()
+	opts.MaxOutputBytes = 3
+	if _, err := unbake.Repair("hello", opts); !errors.Is(err, unbake.ErrOutputTooLarge) {
+		t.Fatalf("clean ASCII MaxOutputBytes=3: got %v, want ErrOutputTooLarge", err)
+	}
+
+	// Regression: clean non-ASCII UTF-8 fast path must enforce MaxOutputBytes.
+	if _, err := unbake.Repair("café", opts); !errors.Is(err, unbake.ErrOutputTooLarge) {
+		t.Fatalf("clean UTF-8 MaxOutputBytes=3: got %v, want ErrOutputTooLarge", err)
+	}
+
+	// Regression: unchanged ambiguous UTF-8 must enforce MaxOutputBytes.
+	if _, err := unbake.Repair("é¦é¦", opts); !errors.Is(err, unbake.ErrOutputTooLarge) {
+		t.Fatalf("unchanged ambiguous MaxOutputBytes=3: got %v, want ErrOutputTooLarge", err)
+	}
+
+	// Repair that shrinks output within MaxOutputBytes must succeed.
+	// "cafÃ©" is 6 bytes; repaired "café" is 5 bytes.
+	optsShrink := unbake.DefaultOptions()
+	optsShrink.MaxOutputBytes = 5
+	res, err := unbake.Repair("cafÃ©", optsShrink)
+	if err != nil || res.Text != "café" {
+		t.Fatalf("shrinking repair within MaxOutputBytes=5 failed: got (%q, %v)", res.Text, err)
+	}
+
+	// Regression: work budget must account for initial scans on clean ASCII, clean UTF-8, and DetectWithOptions.
+	optsWork := unbake.DefaultOptions()
+	optsWork.MaxWorkUnits = 2
+	if _, err := unbake.Repair("hello", optsWork); !errors.Is(err, unbake.ErrWorkLimitExceeded) {
+		t.Fatalf("clean ASCII MaxWorkUnits=2: got %v, want ErrWorkLimitExceeded", err)
+	}
+	if _, err := unbake.Repair("café", optsWork); !errors.Is(err, unbake.ErrWorkLimitExceeded) {
+		t.Fatalf("clean UTF-8 MaxWorkUnits=2: got %v, want ErrWorkLimitExceeded", err)
+	}
+	if _, err := unbake.DetectWithOptions("hello", optsWork); !errors.Is(err, unbake.ErrWorkLimitExceeded) {
+		t.Fatalf("DetectWithOptions ASCII MaxWorkUnits=2: got %v, want ErrWorkLimitExceeded", err)
+	}
+	// Clean UTF-8 requires initial scan + scoring scan (2 * len(text)).
+	optsWorkHalf := unbake.DefaultOptions()
+	optsWorkHalf.MaxWorkUnits = len("café")
+	if _, err := unbake.Repair("café", optsWorkHalf); !errors.Is(err, unbake.ErrWorkLimitExceeded) {
+		t.Fatalf("clean UTF-8 scoring scan budget: got %v, want ErrWorkLimitExceeded", err)
+	}
+
+	// Regression: caller-supplied math.MaxInt limits must not overflow.
+	optsHuge := unbake.Options{
+		MaxInputBytes:  math.MaxInt,
+		MaxOutputBytes: 0, // triggers satMul(MaxInputBytes, 2)
+		MaxWorkUnits:   math.MaxInt,
+	}
+	resHuge, err := unbake.Repair("cafÃ©", optsHuge)
+	if err != nil || resHuge.Text != "café" {
+		t.Fatalf("math.MaxInt bounds failed: got (%q, %v)", resHuge.Text, err)
+	}
+	resHugeClean, err := unbake.Repair("hello", optsHuge)
+	if err != nil || resHugeClean.Text != "hello" {
+		t.Fatalf("math.MaxInt bounds clean failed: got (%q, %v)", resHugeClean.Text, err)
+	}
+}
+
+func TestDetectRepairConsistencyAndAmbiguity(t *testing.T) {
+	samples := []string{
+		"",
+		"hello world",
+		"café",
+		"cafÃ©",
+		"cafÃƒÂ©",
+		"東京 — Welcome to the cafÃ©",
+		"東京 — cafÃƒÂ©",
+		"é¦",
+		"Ã is a Portuguese letter",
+		"A, Â and Ã are vowels",
+		"voilÃ  le travail",
+		"hello  world",
+		"â€œhelloâ€",
+	}
+	for _, s := range samples {
+		for _, opts := range []unbake.Options{unbake.DefaultOptions(), unbake.PermissiveOptions()} {
+			det, derr := unbake.DetectWithOptions(s, opts)
+			res, rerr := unbake.Repair(s, opts)
+			if derr != rerr {
+				t.Fatalf("error mismatch on %q (%s): detect=%v repair=%v", s, opts.Policy, derr, rerr)
+			}
+			if det.Corrupted != res.Changed {
+				t.Errorf("Detect/Repair mismatch on %q (%s): det.Corrupted=%v res.Changed=%v (det=%+v res=%+v)",
+					s, opts.Policy, det.Corrupted, res.Changed, det, res)
+			}
+		}
+	}
 }

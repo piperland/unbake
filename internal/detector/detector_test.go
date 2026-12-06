@@ -22,7 +22,6 @@ func TestScoreMojibakeDetected(t *testing.T) {
 		"âœ” Done",
 		"cafÃƒÂ©",
 		"schÃ¶n",
-		"voilÃ  le travail",
 		"Ø§Ù„Ø¹Ø±Ø¨ÙŠØ©",
 		"РџСЂРёРІРµС‚",
 		"‚Äúhello‚Äù",
@@ -92,9 +91,6 @@ func TestScoreZeroAllocations(t *testing.T) {
 
 func TestAdditionalDetectorRules(t *testing.T) {
 	samples := []string{
-		"Ã ",
-		"a Ã ",
-		"a Â ",
 		"a.Â«",
 		"×²",
 		"à²",
@@ -139,5 +135,17 @@ func TestAdditionalDetectorRules(t *testing.T) {
 	}
 	for _, r := range runes {
 		_ = Classify(r)
+	}
+}
+
+func TestSpaceNBSPGatedBehindOption(t *testing.T) {
+	// Conservative default Score must NOT flag intentional Ã/Â followed by space.
+	for _, s := range []string{"Ã is Portuguese A-tilde", "A, Â and Ã are vowels", "voilÃ  le travail", "aÂ b"} {
+		if Score(s) != 0 {
+			t.Errorf("conservative Score(%q) = %d, want 0", s, Score(s))
+		}
+		if ScoreWithOptions(s, true) == 0 {
+			t.Errorf("ScoreWithOptions(%q, true) = 0, want > 0", s)
+		}
 	}
 }

@@ -11,16 +11,21 @@ import (
 // repairSegments scans cur for embedded UTF-8 mojibake spans surrounded by
 // clean Unicode (or clean legacy-encodable text) and repairs only the corrupted
 // spans while preserving every surrounding rune byte-for-byte.
+type segCandidate struct {
+	text      string
+	score     int
+	penalty   int
+	codecName string
+	partial   bool
+}
+
 func repairSegments(
 	cur string,
 	curScore int,
 	pass int,
 	ro resolvedOptions,
 	budget *workBudget,
-) (next string, step Step, partial bool, ambiguous bool, changed bool, err error) {
-	// Order of codecs to try for embedded mixed-text spans.
-	// SloppyWindows1252 is a superset of Latin-1 for 0xA0..0xFF and also handles
-	// Windows-1252 punctuation (0x80..0x9F) plus C1 holes.
+) (next string, step Step, candidates []string, partial bool, ambiguous bool, changed bool, err error) {
 	segCodecs := []*encodings.Codec{
 		encodings.SloppyWindows1252,
 		encodings.SloppyWindows1251,
@@ -33,9 +38,13 @@ func repairSegments(
 		encodings.CP437,
 	}
 
+	var best *segCandidate
+	var secondDistinct bool
+	var bestCodecs []string
+
 	for _, codec := range segCodecs {
 		if err := budget.consume(len(cur)); err != nil {
-			return "", Step{}, false, false, false, err
+			return "", Step{}, nil, false, false, false, err
 		}
 
 		candidate, segPartial, didChange := repairSegmentsWithCodec(cur, codec, ro)
@@ -43,29 +52,62 @@ func repairSegments(
 			continue
 		}
 		if len(candidate) > ro.maxOutputBytes {
-			return "", Step{}, false, false, false, ErrOutputTooLarge
+			return "", Step{}, nil, false, false, false, ErrOutputTooLarge
 		}
 		if !utf8.ValidString(candidate) {
 			continue
 		}
 
-		newScore := detector.Score(candidate)
-		if isAcceptableImprovement(cur, curScore, candidate, newScore) {
-			detail := ""
-			if segPartial {
-				detail = "lossy_collapse"
+		newScore := detector.ScoreWithOptions(candidate, ro.restoreNBSP)
+		if !isAcceptableImprovement(cur, curScore, candidate, newScore) {
+			continue
+		}
+
+		cand := &segCandidate{
+			text:      candidate,
+			score:     newScore,
+			penalty:   candidatePenalty(candidate),
+			codecName: codec.Name,
+			partial:   segPartial,
+		}
+
+		if best == nil {
+			best = cand
+			bestCodecs = append(bestCodecs[:0], codec.Name)
+			continue
+		}
+		better := cand.score < best.score ||
+			(cand.score == best.score && cand.penalty < best.penalty) ||
+			(cand.score == best.score && cand.penalty == best.penalty && len(cand.text) < len(best.text))
+		if better {
+			best = cand
+			secondDistinct = false
+			bestCodecs = append(bestCodecs[:0], codec.Name)
+		} else if cand.score == best.score && cand.penalty == best.penalty && len(cand.text) == len(best.text) {
+			bestCodecs = append(bestCodecs, codec.Name)
+			if cand.text != best.text {
+				secondDistinct = true
 			}
-			return candidate, Step{
-				Pass:         pass,
-				Kind:         "segment",
-				FromEncoding: codec.Name,
-				ToEncoding:   "utf-8",
-				Detail:       detail,
-			}, segPartial, false, true, nil
 		}
 	}
 
-	return cur, Step{}, false, false, false, nil
+	if best == nil {
+		return cur, Step{}, nil, false, false, false, nil
+	}
+	if secondDistinct && ro.policy == PolicyConservative {
+		return cur, Step{}, bestCodecs, false, true, false, nil
+	}
+	detail := ""
+	if best.partial {
+		detail = "lossy_collapse"
+	}
+	return best.text, Step{
+		Pass:         pass,
+		Kind:         "segment",
+		FromEncoding: best.codecName,
+		ToEncoding:   "utf-8",
+		Detail:       detail,
+	}, bestCodecs, best.partial, secondDistinct, true, nil
 }
 
 // repairSegmentsWithCodec finds maximal contiguous runs of valid UTF-8 byte
@@ -101,7 +143,7 @@ func repairSegmentsWithCodec(s string, codec *encodings.Codec, ro resolvedOption
 		ctxStart := prevRuneStart(s, i)
 		ctxEnd := nextRuneEnd(s, spanEnd)
 		rawCtx := s[ctxStart:ctxEnd]
-		rawCtxScore := detector.Score(rawCtx)
+		rawCtxScore := detector.ScoreWithOptions(rawCtx, ro.restoreNBSP)
 
 		if rawCtxScore == 0 {
 			i = spanEnd
@@ -110,11 +152,11 @@ func repairSegmentsWithCodec(s string, codec *encodings.Codec, ro resolvedOption
 
 		// Construct contextual replacement to verify local badness drops.
 		decCtx := s[ctxStart:i] + decoded + s[spanEnd:ctxEnd]
-		decCtxScore := detector.Score(decCtx)
+		decCtxScore := detector.ScoreWithOptions(decCtx, ro.restoreNBSP)
 
 		// Accept if local badness strictly drops, OR if multi-layer unwrap shrinks
 		// byte length without increasing badness.
-		if decCtxScore < rawCtxScore || (decCtxScore == rawCtxScore && len(decoded) < len(rawSpan) && detector.Score(rawSpan) > 0) {
+		if decCtxScore < rawCtxScore || (decCtxScore == rawCtxScore && len(decoded) < len(rawSpan) && detector.ScoreWithOptions(rawSpan, ro.restoreNBSP) > 0) {
 			if !changed {
 				b.Grow(len(s))
 				changed = true

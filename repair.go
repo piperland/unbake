@@ -1,6 +1,8 @@
 package unbake
 
 import (
+	"math"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/piperland/unbake/internal/detector"
@@ -44,7 +46,6 @@ func resolveOptions(inputLen int, opts Options) (resolvedOptions, error) {
 		maxDiagnostics:        opts.MaxDiagnostics,
 		collectDiagnostics:    opts.CollectDiagnostics,
 		includeSnippets:       opts.IncludeSnippets,
-		restoreNBSP:           !opts.DisableNBSPRestore,
 		removeBOM:             opts.RemoveBOM,
 		normalizeLineEndings:  opts.NormalizeLineEndings,
 		removeControlChars:    opts.RemoveControlChars,
@@ -68,13 +69,13 @@ func resolveOptions(inputLen int, opts Options) (resolvedOptions, error) {
 		ro.maxInputBytes = DefaultMaxInputBytes
 	}
 	if ro.maxOutputBytes <= 0 {
-		ro.maxOutputBytes = ro.maxInputBytes * 2
-		if inputLen*2 > ro.maxOutputBytes {
-			ro.maxOutputBytes = inputLen * 2
+		ro.maxOutputBytes = satMul(ro.maxInputBytes, 2)
+		if doubled := satMul(inputLen, 2); doubled > ro.maxOutputBytes {
+			ro.maxOutputBytes = doubled
 		}
 	}
 	if ro.maxWorkUnits <= 0 {
-		base := inputLen * 48
+		base := satMul(inputLen, 48)
 		if base < 65536 {
 			base = 65536
 		}
@@ -88,6 +89,11 @@ func resolveOptions(inputLen int, opts Options) (resolvedOptions, error) {
 		ro.allowLossyCollapse = *opts.AllowLossyCollapse
 	} else {
 		ro.allowLossyCollapse = ro.policy == PolicyPermissive
+	}
+	if opts.RestoreNBSP != nil {
+		ro.restoreNBSP = *opts.RestoreNBSP
+	} else {
+		ro.restoreNBSP = ro.policy == PolicyPermissive
 	}
 
 	ro.hasOptionalTransforms = ro.removeBOM ||
@@ -105,14 +111,25 @@ type workBudget struct {
 	limit int
 }
 
+func satMul(a, b int) int {
+	if a <= 0 || b <= 0 {
+		return 0
+	}
+	if a > math.MaxInt/b {
+		return math.MaxInt
+	}
+	return a * b
+}
+
 func (w *workBudget) consume(n int) error {
 	if n <= 0 {
 		n = 1
 	}
-	w.used += n
-	if w.used > w.limit {
+	if n > w.limit-w.used {
+		w.used = w.limit
 		return ErrWorkLimitExceeded
 	}
+	w.used += n
 	return nil
 }
 
@@ -132,10 +149,22 @@ func Repair(text string, opts Options) (Result, error) {
 		return Result{Text: text, Converged: true}, nil
 	}
 
+	// Account for initial scan against work budget without heap allocation.
+	budgetVal := workBudget{limit: ro.maxWorkUnits}
+	if err := budgetVal.consume(len(text)); err != nil {
+		return Result{}, err
+	}
+
 	// Allocation-free fast path for pure ASCII.
 	if detector.IsASCII(text) {
 		if !ro.hasOptionalTransforms {
+			if len(text) > ro.maxOutputBytes {
+				return Result{}, ErrOutputTooLarge
+			}
 			return Result{Text: text, Converged: true}, nil
+		}
+		if err := budgetVal.consume(len(text)); err != nil {
+			return Result{}, err
 		}
 		out, steps := applyOptionalTransforms(text, ro)
 		if len(out) > ro.maxOutputBytes {
@@ -154,11 +183,22 @@ func Repair(text string, opts Options) (Result, error) {
 		return Result{}, ErrInvalidUTF8
 	}
 
+	// Account for initial heuristic scoring scan.
+	if err := budgetVal.consume(len(text)); err != nil {
+		return Result{}, err
+	}
+
 	// Allocation-free fast path for clean non-ASCII UTF-8.
-	initialScore := detector.Score(text)
+	initialScore := detector.ScoreWithOptions(text, ro.restoreNBSP)
 	if initialScore == 0 {
 		if !ro.hasOptionalTransforms {
+			if len(text) > ro.maxOutputBytes {
+				return Result{}, ErrOutputTooLarge
+			}
 			return Result{Text: text, Converged: true}, nil
+		}
+		if err := budgetVal.consume(len(text)); err != nil {
+			return Result{}, err
 		}
 		out, steps := applyOptionalTransforms(text, ro)
 		if len(out) > ro.maxOutputBytes {
@@ -173,7 +213,7 @@ func Repair(text string, opts Options) (Result, error) {
 		}, nil
 	}
 
-	budget := &workBudget{limit: ro.maxWorkUnits}
+	budget := &budgetVal
 	cur := text
 	curScore := initialScore
 
@@ -209,7 +249,7 @@ func Repair(text string, opts Options) (Result, error) {
 			return Result{}, err
 		}
 
-		next, step, nextPartial, nextAmbig, changed, err := repairOnePass(cur, curScore, pass, ro, budget, &scratch)
+		next, step, _, nextPartial, nextAmbig, changed, err := repairOnePass(cur, curScore, pass, ro, budget, &scratch)
 		if err != nil {
 			return Result{}, err
 		}
@@ -252,7 +292,7 @@ func Repair(text string, opts Options) (Result, error) {
 
 		seen = append(seen, next)
 		cur = next
-		curScore = detector.Score(cur)
+		curScore = detector.ScoreWithOptions(cur, ro.restoreNBSP)
 		passes++
 		steps = append(steps, step)
 		addDiag(pass, "applied_"+step.Kind, step.FromEncoding+" -> "+step.ToEncoding, "")
@@ -275,6 +315,9 @@ func Repair(text string, opts Options) (Result, error) {
 
 	// Optional post-repair transformations (all disabled by default).
 	if ro.hasOptionalTransforms {
+		if err := budget.consume(len(cur)); err != nil {
+			return Result{}, err
+		}
 		out, optSteps := applyOptionalTransforms(cur, ro)
 		if len(out) > ro.maxOutputBytes {
 			return Result{}, ErrOutputTooLarge
@@ -283,6 +326,9 @@ func Repair(text string, opts Options) (Result, error) {
 			cur = out
 			steps = append(steps, optSteps...)
 		}
+	}
+	if len(cur) > ro.maxOutputBytes {
+		return Result{}, ErrOutputTooLarge
 	}
 
 	return Result{
@@ -307,7 +353,17 @@ func DetectWithOptions(text string, opts Options) (Detection, error) {
 	if len(text) > ro.maxInputBytes {
 		return Detection{}, ErrInputTooLarge
 	}
-	if len(text) == 0 || detector.IsASCII(text) {
+	if len(text) == 0 {
+		return Detection{
+			ValidUTF8: true,
+			Reason:    "clean ASCII text",
+		}, nil
+	}
+	budget := &workBudget{limit: ro.maxWorkUnits}
+	if err := budget.consume(len(text)); err != nil {
+		return Detection{}, err
+	}
+	if detector.IsASCII(text) {
 		return Detection{
 			ValidUTF8: true,
 			Reason:    "clean ASCII text",
@@ -321,7 +377,10 @@ func DetectWithOptions(text string, opts Options) (Detection, error) {
 		}, ErrInvalidUTF8
 	}
 
-	signals := detector.Score(text)
+	if err := budget.consume(len(text)); err != nil {
+		return Detection{}, err
+	}
+	signals := detector.ScoreWithOptions(text, ro.restoreNBSP)
 	hasFFFD := containsReplacementChar(text)
 	if signals == 0 {
 		reason := "no mojibake signals detected"
@@ -334,65 +393,31 @@ func DetectWithOptions(text string, opts Options) (Detection, error) {
 			Reason:        reason,
 		}, nil
 	}
-
-	budget := &workBudget{limit: ro.maxWorkUnits}
 	scratch := make([]byte, 0, len(text))
-	var candidates []string
-
-	for _, codec := range encodings.CandidateOrder {
-		if err := budget.consume(len(text)); err != nil {
-			return Detection{}, err
-		}
-		if !codec.CanEncode(text, ro.allowLossyCollapse) {
-			continue
-		}
-		encoded, ok := codec.Encode(text, scratch, ro.allowLossyCollapse)
-		if !ok {
-			continue
-		}
-		scratch = encoded
-		if ro.restoreNBSP && codec != encodings.MacRoman {
-			encoded, _ = restoreByteA0(encoded)
-		}
-		if ro.allowLossyCollapse && codec.Sloppy {
-			encoded, _ = replaceLossySequences(encoded)
-		}
-		decoded, _, ok := encodings.DecodeUTF8Variants(encoded)
-		if ok && decoded != text && detector.Score(decoded) < signals {
-			candidates = append(candidates, codec.Name)
-		}
+	_, _, candidates, _, ambig, changed, err := repairOnePass(text, signals, 1, ro, budget, &scratch)
+	if err != nil {
+		return Detection{}, err
 	}
 
-	// If no whole-string candidate matched, check whether mixed-text repair succeeds.
-	if len(candidates) == 0 {
-		next, step, _, _, changed, err := repairSegments(text, signals, 1, ro, budget)
-		if err != nil {
-			return Detection{}, err
+	if !changed {
+		reason := "heuristic signals present without a safe reversible candidate"
+		if ambig && len(candidates) > 1 {
+			reason = "conflicting repair candidates under active policy"
 		}
-		if changed && next != text {
-			candidates = append(candidates, step.FromEncoding)
-		}
-	}
-
-	// Check C1 control fallback.
-	if len(candidates) == 0 && containsC1Controls(text) {
-		candidates = append(candidates, "latin-1-c1")
-	}
-
-	if len(candidates) == 0 {
 		return Detection{
 			Corrupted:     false,
 			Ambiguous:     true,
 			Unrecoverable: hasFFFD,
 			ValidUTF8:     true,
+			Candidates:    candidates,
 			Signals:       signals,
-			Reason:        "heuristic signals present without a safe reversible candidate",
+			Reason:        reason,
 		}, nil
 	}
 
 	return Detection{
 		Corrupted:     true,
-		Ambiguous:     false,
+		Ambiguous:     ambig,
 		Unrecoverable: hasFFFD,
 		ValidUTF8:     true,
 		Candidates:    candidates,
@@ -404,10 +429,34 @@ func DetectWithOptions(text string, opts Options) (Detection, error) {
 type wholeCandidate struct {
 	text       string
 	score      int
+	penalty    int
 	codecName  string
 	toEncoding string
 	detail     string
 	partial    bool
+}
+
+// candidatePenalty scores secondary structural anomalies in a decoded UTF-8
+// candidate (combining marks introduced by accidental encoding collisions such
+// as MacRoman 0xCC -> U+0300..U+033F, private-use runes, unexpected non-whitespace
+// controls, and replacement characters). Lower is better.
+func candidatePenalty(s string) int {
+	pen := 0
+	for _, r := range s {
+		switch {
+		case r == '\uFFFD':
+			pen += 2
+		case r < 0x20 && r != '\t' && r != '\n' && r != '\r':
+			pen += 2
+		case r >= 0xE000 && r <= 0xF8FF: // Private Use Area
+			pen += 2
+		case r >= 0x0300 && r <= 0x036F: // Combining Diacritical Marks
+			pen++
+		case unicode.Is(unicode.Mn, r) && r < 0x0900: // Combining marks in Latin/Greek/Cyrillic/Arabic ranges
+			pen++
+		}
+	}
+	return pen
 }
 
 func repairOnePass(
@@ -417,13 +466,14 @@ func repairOnePass(
 	ro resolvedOptions,
 	budget *workBudget,
 	scratch *[]byte,
-) (next string, step Step, partial bool, ambiguous bool, changed bool, err error) {
+) (next string, step Step, candidates []string, partial bool, ambiguous bool, changed bool, err error) {
 	var best *wholeCandidate
 	var secondDistinct bool
+	var bestCodecs []string
 
 	for _, codec := range encodings.CandidateOrder {
 		if err := budget.consume(len(cur)); err != nil {
-			return "", Step{}, false, false, false, err
+			return "", Step{}, nil, false, false, false, err
 		}
 		if !codec.CanEncode(cur, ro.allowLossyCollapse) {
 			continue
@@ -437,7 +487,6 @@ func repairOnePass(
 		detail := ""
 		candPartial := false
 
-		// Copy if we mutate encoded bytes so we don't alias scratch unexpectedly.
 		workBytes := encoded
 		if ro.restoreNBSP && codec != encodings.MacRoman {
 			if restored, didRestore := restoreByteA0(workBytes); didRestore {
@@ -462,14 +511,26 @@ func repairOnePass(
 			continue
 		}
 
-		newScore := detector.Score(decoded)
+		newScore := detector.ScoreWithOptions(decoded, ro.restoreNBSP)
+		effectiveScore := newScore
 		if !isAcceptableImprovement(cur, curScore, decoded, newScore) {
-			continue
+			// Bounded 1-step lookahead for multi-layer mojibake where an intermediate
+			// unwrap temporarily has a higher heuristic score before collapsing on the next pass.
+			if pass < ro.maxPasses && len(decoded) < len(cur) {
+				if laScore, laOK := multiLayerLookaheadScore(decoded, codec, ro); laOK && laScore < curScore {
+					effectiveScore = laScore
+				} else {
+					continue
+				}
+			} else {
+				continue
+			}
 		}
 
 		cand := &wholeCandidate{
 			text:       decoded,
-			score:      newScore,
+			score:      effectiveScore,
+			penalty:    candidatePenalty(decoded),
 			codecName:  codec.Name,
 			toEncoding: toEnc,
 			detail:     detail,
@@ -478,27 +539,27 @@ func repairOnePass(
 
 		if best == nil {
 			best = cand
-			// If latin-1 or sloppy-windows-1252 achieved zero badness cleanly
-			// without lossy collapse, accept immediately (highest-priority canonical path).
-			if newScore == 0 && !candPartial && (codec == encodings.Latin1 || codec == encodings.SloppyWindows1252) {
-				break
-			}
+			bestCodecs = append(bestCodecs[:0], codec.Name)
 			continue
 		}
 
-		if cand.score < best.score {
+		if cand.score < best.score || (cand.score == best.score && cand.penalty < best.penalty) {
 			best = cand
 			secondDistinct = false
-		} else if cand.score == best.score && cand.text != best.text {
-			secondDistinct = true
+			bestCodecs = append(bestCodecs[:0], codec.Name)
+		} else if cand.score == best.score && cand.penalty == best.penalty {
+			bestCodecs = append(bestCodecs, codec.Name)
+			if cand.text != best.text {
+				secondDistinct = true
+			}
 		}
 	}
 
 	if best != nil {
-		// In conservative mode, if two lower-priority encodings tie with different outputs
-		// and neither achieved score 0, flag ambiguity.
-		if secondDistinct && best.score > 0 && ro.policy == PolicyConservative {
-			return cur, Step{}, false, true, false, nil
+		// In conservative mode, do not silently pick between distinct outputs that
+		// tie on the lowest badness score; preserve input and report ambiguity.
+		if secondDistinct && ro.policy == PolicyConservative {
+			return cur, Step{}, bestCodecs, false, true, false, nil
 		}
 		return best.text, Step{
 			Pass:         pass,
@@ -506,16 +567,19 @@ func repairOnePass(
 			FromEncoding: best.codecName,
 			ToEncoding:   best.toEncoding,
 			Detail:       best.detail,
-		}, best.partial, secondDistinct && best.score > 0, true, nil
+		}, bestCodecs, best.partial, secondDistinct, true, nil
 	}
 
 	// Stage 2: Mixed-text segment repair (handles clean Unicode + mojibake in one string).
-	segText, segStep, segPartial, segAmbig, segChanged, err := repairSegments(cur, curScore, pass, ro, budget)
+	segText, segStep, segCands, segPartial, segAmbig, segChanged, err := repairSegments(cur, curScore, pass, ro, budget)
 	if err != nil {
-		return "", Step{}, false, false, false, err
+		return "", Step{}, nil, false, false, false, err
+	}
+	if segAmbig && !segChanged {
+		return cur, Step{}, segCands, false, true, false, nil
 	}
 	if segChanged && segText != cur {
-		return segText, segStep, segPartial, segAmbig, true, nil
+		return segText, segStep, segCands, segPartial, segAmbig, true, nil
 	}
 
 	// Stage 3: C1 control character repair (Latin-1 U+0080..U+009F -> Windows-1252).
@@ -527,11 +591,11 @@ func repairOnePass(
 				FromEncoding: "latin-1",
 				ToEncoding:   "windows-1252",
 				Detail:       "fix_c1_controls",
-			}, false, false, true, nil
+			}, []string{"latin-1-c1"}, false, false, true, nil
 		}
 	}
 
-	return cur, Step{}, false, false, false, nil
+	return cur, Step{}, nil, false, false, false, nil
 }
 
 // isAcceptableImprovement decides whether replacing cur with decoded is justified.
@@ -752,4 +816,35 @@ func replaceLossySequences(src []byte) ([]byte, bool) {
 
 func isLossyCont(b byte) bool {
 	return b == 0x1A || (b >= 0x80 && b <= 0xBF)
+}
+
+// multiLayerLookaheadScore checks whether decoded can be cleanly unwrapped one
+// more layer using codec (or latin-1/sloppy-windows-1252) to a strictly lower
+// badness score. Used to recognize valid intermediate multi-layer states whose
+// heuristic score temporarily rises before collapsing to 0.
+func multiLayerLookaheadScore(decoded string, codec *encodings.Codec, ro resolvedOptions) (int, bool) {
+	tryCodecs := []*encodings.Codec{codec}
+	if codec != encodings.Latin1 {
+		tryCodecs = append(tryCodecs, encodings.Latin1)
+	}
+	if codec != encodings.SloppyWindows1252 {
+		tryCodecs = append(tryCodecs, encodings.SloppyWindows1252)
+	}
+	var buf []byte
+	for _, c := range tryCodecs {
+		if !c.CanEncode(decoded, ro.allowLossyCollapse) {
+			continue
+		}
+		enc, ok := c.Encode(decoded, buf, ro.allowLossyCollapse)
+		if !ok {
+			continue
+		}
+		buf = enc
+		next, _, ok := encodings.DecodeUTF8Variants(enc)
+		if !ok || next == decoded || len(next) >= len(decoded) {
+			continue
+		}
+		return detector.ScoreWithOptions(next, ro.restoreNBSP), true
+	}
+	return 0, false
 }

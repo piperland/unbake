@@ -120,9 +120,11 @@ type Options struct {
 	// Defaults to false in PolicyConservative and true in PolicyPermissive.
 	AllowLossyCollapse *bool
 
-	// DisableNBSPRestore disables restoring ASCII space (0x20) back to NBSP (0xA0)
-	// when reversing mojibake where a downstream tool converted 0xA0 to 0x20.
-	DisableNBSPRestore bool
+	// RestoreNBSP permits restoring ASCII space (0x20) back to NBSP (0xA0) when
+	// reversing mojibake where a downstream system replaced 0xA0 with 0x20.
+	// Because this transformation is not strictly reversible from the input alone,
+	// it defaults to false in PolicyConservative and true in PolicyPermissive.
+	RestoreNBSP *bool
 
 	// Optional non-mojibake transformations. All are disabled by default because
 	// they can modify legitimate, correctly encoded text.
@@ -147,12 +149,14 @@ func DefaultOptions() Options {
 // PermissiveOptions returns an Options value configured for permissive repair.
 func PermissiveOptions() Options {
 	allowLossy := true
+	restoreNBSP := true
 	return Options{
 		Policy:             PolicyPermissive,
 		MaxPasses:          PermissiveMaxPasses,
 		MaxInputBytes:      DefaultMaxInputBytes,
 		MaxDiagnostics:     DefaultMaxDiagnostics,
 		AllowLossyCollapse: &allowLossy,
+		RestoreNBSP:        &restoreNBSP,
 	}
 }
 

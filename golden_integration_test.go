@@ -217,12 +217,15 @@ func TestCoverageDeepPaths(t *testing.T) {
 		t.Errorf("CESU-8 whole text got %q, want %q", got, "😀")
 	}
 
-	// Space-for-NBSP in 2-byte, 3-byte, 4-byte, and Portuguese exception
-	if got := unbake.Fix("Ã s 10h"); got != "às 10h" {
-		t.Errorf("Portuguese às got %q, want %q", got, "às 10h")
+	// Space-for-NBSP is opt-in / permissive-only; conservative preserves intentional Ã/Â + space.
+	if got := unbake.Fix("Ã is a Portuguese letter"); got != "Ã is a Portuguese letter" {
+		t.Errorf("conservative mutated intentional Ã + space: got %q", got)
 	}
-	if got := unbake.Fix("Ã quele"); got != "àquele" {
-		t.Errorf("Portuguese àquele got %q, want %q", got, "àquele")
+	if res, err := unbake.Repair("Ã s 10h", unbake.PermissiveOptions()); err != nil || res.Text != "às 10h" {
+		t.Errorf("permissive Portuguese às got (%q, %v)", res.Text, err)
+	}
+	if res, err := unbake.Repair("Ã quele", unbake.PermissiveOptions()); err != nil || res.Text != "àquele" {
+		t.Errorf("permissive Portuguese àquele got (%q, %v)", res.Text, err)
 	}
 	// 3-byte with space for 0xA0: U+2000 (E2 80 80) or U+2020 (E2 80 A0 -> "â€ ")
 	if got := unbake.Fix("â€ test"); got != "†test" && got != "â€ test" {
@@ -270,38 +273,36 @@ func TestCoverageDeepPaths(t *testing.T) {
 }
 
 func TestCoverageNBSPAndSegments(t *testing.T) {
-	// 2-byte NBSP restore for 0xC2 0x20 -> 0xC2 0xA0
-	if got := unbake.Fix("aÂ b"); got != "a\u00a0b" {
-		t.Errorf("2-byte 0xC2 space restore got %q", got)
+	perm := unbake.PermissiveOptions()
+	// 2-byte NBSP restore for 0xC2 0x20 -> 0xC2 0xA0 (permissive / opt-in)
+	if res, err := unbake.Repair("aÂ b", perm); err != nil || res.Text != "a\u00a0b" {
+		t.Errorf("permissive 2-byte 0xC2 space restore got (%q, %v)", res.Text, err)
 	}
 	// 3-byte NBSP restore in position 2: 0xE2 0x20 0x80 -> 0xE2 0xA0 0x80 (⠀)
-	if got := unbake.Fix("â \u0080"); got != "\u2800" {
-		t.Errorf("3-byte pos2 space restore got %q", got)
+	if res, err := unbake.Repair("â \u0080", perm); err != nil || res.Text != "\u2800" {
+		t.Errorf("permissive 3-byte pos2 space restore got (%q, %v)", res.Text, err)
 	}
 	// 4-byte NBSP restore in positions 2, 3, 4:
-	// 0xF0 0xA0 0x80 0x80 -> U+20000 (𠀀)
-	if got := unbake.Fix("ð \u0080\u0080"); got != "\U00020000" {
-		t.Errorf("4-byte pos2 space restore got %q", got)
+	if res, err := unbake.Repair("ð \u0080\u0080", perm); err != nil || res.Text != "\U00020000" {
+		t.Errorf("permissive 4-byte pos2 space restore got (%q, %v)", res.Text, err)
 	}
-	// 0xF0 0x9F 0xA0 0x80 -> U+1F800 (🠀)
-	if got := unbake.Fix("ðŸ \u0080"); got != "\U0001F800" {
-		t.Errorf("4-byte pos3 space restore got %q", got)
+	if res, err := unbake.Repair("ðŸ \u0080", perm); err != nil || res.Text != "\U0001F800" {
+		t.Errorf("permissive 4-byte pos3 space restore got (%q, %v)", res.Text, err)
 	}
-	// 0xF0 0x9F 0x9A 0xA0 -> U+1F6A0 (🚠)
-	if got := unbake.Fix("ðŸš "); got != "🚠" {
-		t.Errorf("4-byte pos4 space restore got %q", got)
+	if res, err := unbake.Repair("ðŸš ", perm); err != nil || res.Text != "🚠" {
+		t.Errorf("permissive 4-byte pos4 space restore got (%q, %v)", res.Text, err)
 	}
-	// DisableNBSPRestore prevents space->0xA0 rewrite
-	resNoNBSP, err := unbake.Repair("voilÃ  le travail", unbake.Options{DisableNBSPRestore: true})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	// Conservative default preserves space after Ã/Â; explicit RestoreNBSP=true enables it.
+	if resCons, err := unbake.Repair("voilÃ  le travail", unbake.DefaultOptions()); err != nil || resCons.Text != "voilÃ  le travail" {
+		t.Errorf("conservative should preserve space after Ã, got (%q, %v)", resCons.Text, err)
 	}
-	if resNoNBSP.Text == "voilà le travail" {
-		t.Errorf("DisableNBSPRestore should not restore 0x20 to 0xA0")
+	enable := true
+	if resOptIn, err := unbake.Repair("voilÃ  le travail", unbake.Options{RestoreNBSP: &enable}); err != nil || resOptIn.Text != "voilà le travail" {
+		t.Errorf("explicit RestoreNBSP=true got (%q, %v)", resOptIn.Text, err)
 	}
-	// Mixed text with space-for-NBSP (segment.go canRestoreSpaceInSeq)
-	if got := unbake.Fix("東京 — voilÃ  test"); got != "東京 — voilà test" {
-		t.Errorf("mixed-text NBSP restore got %q", got)
+	// Mixed text with space-for-NBSP in permissive mode
+	if resMix, err := unbake.Repair("東京 — voilÃ  test", perm); err != nil || resMix.Text != "東京 — voilà test" {
+		t.Errorf("mixed-text permissive NBSP restore got (%q, %v)", resMix.Text, err)
 	}
 	// Mixed text with lossy collapse in permissive mode
 	resSegLossy, err := unbake.Repair("東京 — â€œhiâ€\uFFFD", unbake.PermissiveOptions())
