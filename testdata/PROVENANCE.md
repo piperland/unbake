@@ -6,7 +6,8 @@
 - **License**: Public Domain (United Nations Universal Declaration of Human Rights).
 - **Extraction & Deduplication**: Extracted `<title>` and `<para>` elements with length >= 12 bytes, normalized internal whitespace to single spaces, and deduplicated globally by exact string equality.
 - **In-Repo CI Fixture**: `testdata/independent_udhr.tsv` (`140` genuinely distinct paragraphs—5 per language across `28` languages—`38231` bytes, SHA-256: `25c8f7ac5b0a4ad98850e2276b5efac2d89e248b424dd416ba358ee044157e86`), evaluated offline in `go test`.
-- **Full Upstream Audit**: All `1,810` deduplicated UDHR paragraphs across the same `28` upstream files (`454,400` bytes, SHA-256: `beea0d45beae46571a83c8a400d69681ffb7739d818f1c7e84ff2f1e6312097d`) were also evaluated prior to release.
+- **Full Upstream Audit**: All `1,810` deduplicated UDHR paragraphs across the same `28` upstream files (`454,400` bytes, SHA-256: `beea0d45beae46571a83c8a400d69681ffb7739d818f1c7e84ff2f1e6312097d`) were evaluated unsubsampled with the same harness prior to release.
+- **Tuning Disclosure**: Edge cases observed in this UDHR corpus informed detector tuning during development, so this dataset serves as an independent-source evaluation and regression corpus rather than a strictly unseen held-out set.
 
 ## Upstream File Checksums
 

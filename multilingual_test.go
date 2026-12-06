@@ -109,37 +109,41 @@ func TestHeldOutQualificationCorpus(t *testing.T) {
 		"", ".", "!", " — ok", " (verified)", " [2026]", "…", " €100", " 100%", " #done",
 	}
 
-	cleanTotal := 0
-	falsePositives := 0
+	var cleanM evalMetrics
 	var fpExamples []string
+	cleanOpts := unbake.DefaultOptions()
 
 	for i := 0; i < 40; i++ {
 		for _, base := range multilingualCleanCorpus {
 			for pIdx := 0; pIdx < 10; pIdx++ {
 				sample := fmt.Sprintf("%s%d %s%s", prefixes[pIdx], i, base.text, suffixes[(i+pIdx)%len(suffixes)])
-				cleanTotal++
-				got := unbake.Fix(sample)
-				if got != sample {
-					falsePositives++
+				res, err := unbake.Repair(sample, cleanOpts)
+				if err != nil {
+					cleanM.Errors++
+					continue
+				}
+				if res.Text == sample {
+					cleanM.CleanPreserved++
+				} else {
+					cleanM.CleanModified++
 					if len(fpExamples) < 10 {
-						fpExamples = append(fpExamples, fmt.Sprintf("[%s] %q -> %q", base.lang, sample, got))
+						fpExamples = append(fpExamples, fmt.Sprintf("[%s] %q -> %q", base.lang, sample, res.Text))
 					}
 				}
 			}
 		}
 	}
 
-	cleanPreservation := float64(cleanTotal-falsePositives) / float64(cleanTotal) * 100.0
-	t.Logf("Held-out clean corpus: %d/%d preserved (%.4f%%), FP=%d",
-		cleanTotal-falsePositives, cleanTotal, cleanPreservation, falsePositives)
+	cleanM.logSummary(t, "Generated-Clean")
 	if len(fpExamples) > 0 {
 		t.Logf("Sample FPs:\n%s", strings.Join(fpExamples, "\n"))
 	}
-	if cleanTotal < 10000 {
-		t.Fatalf("expected >= 10000 clean samples, got %d", cleanTotal)
+	if cleanM.cleanTotal() < 10000 {
+		t.Fatalf("expected >= 10000 clean samples, got %d", cleanM.cleanTotal())
 	}
-	if cleanPreservation < 99.9 {
-		t.Fatalf("clean preservation %.4f%% below 99.9%% gate", cleanPreservation)
+	cleanPreservation := float64(cleanM.CleanPreserved) / float64(cleanM.cleanTotal()) * 100.0
+	if cleanPreservation < 99.9 || cleanM.CleanModified > 0 || cleanM.Errors > 0 {
+		t.Fatalf("clean preservation %.4f%% below gate (FP=%d, errors=%d)", cleanPreservation, cleanM.CleanModified, cleanM.Errors)
 	}
 
 	// 2. Mechanically generate >= 10,000 corrupted samples across single-layer, multi-layer, and mixed.
@@ -243,6 +247,15 @@ func TestHeldOutQualificationCorpus(t *testing.T) {
 
 	if totalCorrupted < 10000 {
 		t.Fatalf("expected >= 10000 corrupted samples, got %d", totalCorrupted)
+	}
+	if singleM.CorruptedWrong > 0 || singleM.Errors > 0 {
+		t.Fatalf("generated single-layer had wrong=%d errors=%d (must be 0)", singleM.CorruptedWrong, singleM.Errors)
+	}
+	if multiM.CorruptedWrong > 0 || multiM.Errors > 0 {
+		t.Fatalf("generated multi-layer had wrong=%d errors=%d (must be 0)", multiM.CorruptedWrong, multiM.Errors)
+	}
+	if mixedM.CorruptedWrong > 0 || mixedM.Errors > 0 {
+		t.Fatalf("generated mixed-text had wrong=%d errors=%d (must be 0)", mixedM.CorruptedWrong, mixedM.Errors)
 	}
 	if singleRate < 95.0 {
 		t.Fatalf("single-layer recovery %.2f%% below 95.0%% gate", singleRate)
