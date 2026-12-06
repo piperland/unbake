@@ -6,6 +6,6 @@
 coverage.txt
 dist/
 bin/
-unbake
-unbake.exe
+/unbake
+/unbake.exe
 .DS_Store
