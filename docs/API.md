@@ -12,7 +12,7 @@ import "github.com/piperland/unbake"
 
 Repairs mojibake in `text` using conservative defaults (`DefaultOptions()`).
 
-- Returns `text` unchanged with zero heap allocations when `text` is clean ASCII or clean UTF-8.
+- Clean ASCII and text with no detected mojibake signals use an allocation-free fast path. Legitimate text can resemble mojibake and trigger the heuristics.
 - If `text` is invalid UTF-8, exceeds `DefaultMaxInputBytes` (10 MiB), or cannot be safely repaired, returns `text` unchanged as a safe fallback.
 - For typed errors, custom limits, or metadata, call `Repair`.
 

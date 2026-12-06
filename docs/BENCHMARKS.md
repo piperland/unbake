@@ -9,6 +9,8 @@
 - **Reference comparison**: `python-ftfy 6.3.1` on Python `3.11.2` (`ftfy.fix_encoding()`, process startup excluded)
 - **Repetitions**: 3 runs per benchmark (`-count=3 -benchmem`)
 
+These measurements describe the specified workloads and environment; performance and allocations vary with inputs, options, and hardware. The Go and Python implementations have different runtimes and behavior.
+
 ## Reproduction Commands
 
 ```bash
@@ -32,4 +34,4 @@ go test -bench='^(Benchmark100MiBClean|BenchmarkDirectReversalBaseline1KiB)$' -b
 
 - `Benchmark100MiBClean` (`MaxInputBytes: 128 MiB`): **`31.8 ms/op` (`3,293 MB/s`)**.
 
-Note: Evaluating all candidate encodings to detect ambiguous ties (rather than short-circuiting on the first `score == 0` codec) intentionally trades ~30–40% of single-layer/mixed throughput for stricter conservative ambiguity detection while keeping clean ASCII and clean multilingual fast paths unchanged at `0 B/op, 0 allocs/op`.
+The measured clean ASCII and multilingual workloads used `0 B/op, 0 allocs/op`; this does not imply every clean multilingual input takes the same path.

@@ -4,6 +4,8 @@ Qualification is reported separately for (1) the **Independent-Source Public-Dom
 
 **Evaluation disclosure**: Edge cases from the UDHR corpus informed detector tuning during development (Greek multi-layer lookahead, Polish mixed-text punctuation, Romanian `Ä‚` low-9 quote, and Turkish `eÅŸ` detection). Accordingly, the UDHR corpus is an **independent-source multilingual evaluation and regression benchmark**, not a strictly unseen held-out set.
 
+The rates and zero-error counts below apply only to the stated corpora and test conditions. They are not guarantees of accuracy, clean-text preservation, or absence of defects on other inputs.
+
 Both the 140-paragraph in-repo offline CI fixture and the full 1,810-paragraph upstream corpus were evaluated against the same implementation and the exact same unsubsampled, strict 7-category harness (`classifyCorruptedOutcome`), which requires verified token/span preservation for any partial recovery and fails on any clean error, clean false positive, or wrong mutation.
 
 ## 1. Independent-Source Public-Domain UDHR Evaluation (`TestIndependentUDHREvaluation`)

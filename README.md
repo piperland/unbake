@@ -11,12 +11,6 @@ Mojibake occurs when text encoded in UTF-8 is decoded using a different legacy s
 ## Installation
 
 ```bash
-go get github.com/piperland/unbake
-```
-
-After `v0.1.0` is tagged and published:
-
-```bash
 go get github.com/piperland/unbake@v0.1.0
 ```
 
@@ -76,7 +70,7 @@ See [docs/SPEC.md](docs/SPEC.md) for the complete encoding matrix and byte-mappi
 
 Mojibake is valid Unicode text, so automatic repair can never be universally certain. Unbake prioritizes preserving legitimate data:
 
-- Clean ASCII and clean multilingual UTF-8 return unchanged with zero heap allocations.
+- Clean ASCII takes an allocation-free fast path; clean multilingual text is preserved when it does not trigger the repair heuristics. Heuristics cannot distinguish every legitimate string from mojibake.
 - No silent Unicode normalization (NFC/NFKC), quote uncurling, HTML entity decoding, or BOM stripping runs by default.
 - Ambiguous inputs and unrecoverable damage (`U+FFFD`, `?`, truncated sequences) are preserved rather than speculated on; missing characters are never fabricated.
 - `Fix` returns the original input unchanged if the input is invalid UTF-8 or exceeds default resource limits. Use `Repair` for typed errors and metadata.
@@ -116,7 +110,7 @@ Unbake repairs character-encoding corruption only. It is **not** an HTML sanitiz
 
 ## Benchmarks
 
-Measured on Linux `amd64` (`Intel Xeon Platinum 8481C`, Go `1.27.4`, `go test -bench=. -benchmem`):
+Measured on Linux `amd64` (`Intel Xeon Platinum 8481C`, Go `1.27.4`); these are medians of three runs on the specified inputs, not guarantees for other workloads or machines. The comparison uses Python `ftfy.fix_encoding`, excluding process startup:
 
 | Workload (1 KiB) | Unbake (`Repair`) | Throughput | Allocations | `ftfy 6.3.1` (`fix_encoding`) |
 |---|---:|---:|---:|---:|
@@ -126,7 +120,7 @@ Measured on Linux `amd64` (`Intel Xeon Platinum 8481C`, Go `1.27.4`, `go test -b
 | Multi-layer mojibake | `227.6 µs/op` | `4.5 MB/s` | `6,144 B/op, 23 allocs` | `273.5 µs/op` (`3.9 MB/s`) |
 | Mixed clean + mojibake | `206.8 µs/op` | `5.0 MB/s` | `7,064 B/op, 328 allocs` | `510.1 µs/op` (`2.0 MB/s`) |
 
-See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for full scaling tables (128 B to 100 MiB) and reproduction commands.
+See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for methodology, other results, and reproduction commands. See [docs/QUALIFICATION.md](docs/QUALIFICATION.md) for corpus results and their limits.
 
 ## Platform Support and Requirements
 
